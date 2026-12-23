@@ -160,7 +160,7 @@ list(Prefix, Opts, #handle{root = Root}) ->
     {ok, Metas, NextCursor}.
 
 init({Name, Opts}) ->
-    Root = unicode:characters_to_binary(maps:get(root, Opts)),
+    <<_/binary>> = Root = unicode:characters_to_binary(maps:get(root, Opts)),
     ok = filelib:ensure_path(Root),
     _ = reap_tmp_files(Root),
     Handle = #handle{name = Name, root = Root},
@@ -296,7 +296,7 @@ etag_of(Path) ->
     end.
 
 reap_tmp_files(Root) ->
-    RootStr = unicode:characters_to_list(Root),
+    [_ | _] = RootStr = unicode:characters_to_list(Root),
     filelib:fold_files(
         RootStr,
         ".*\\.tmp$",
@@ -309,7 +309,7 @@ reap_tmp_files(Root) ->
     ).
 
 walk_keys(Root) ->
-    Pattern = unicode:characters_to_list([Root, "/*/*.meta"]),
+    [_ | _] = Pattern = unicode:characters_to_list([Root, "/*/*.meta"]),
     Files = filelib:wildcard(Pattern),
     [decode_key_from_meta(F) || F <- Files].
 
