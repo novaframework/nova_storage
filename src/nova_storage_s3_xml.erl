@@ -12,9 +12,12 @@ deps. Intentionally narrow — extracts only the fields nova_storage needs.
 
 -spec parse_list_v2(binary()) -> {[map()], binary() | done}.
 parse_list_v2(Body) ->
-    {Doc, _} = xmerl_scan:string(unicode:characters_to_list(Body)),
-    Contents = xmerl_xpath:string("/ListBucketResult/Contents", Doc),
-    Metas = [content_to_meta(C) || C <- Contents],
+    [_ | _] = Chars = unicode:characters_to_list(Body),
+    {Doc, _} = xmerl_scan:string(Chars),
+    Metas =
+        case xmerl_xpath:string("/ListBucketResult/Contents", Doc) of
+            Contents when is_list(Contents) -> [content_to_meta(C) || C <- Contents]
+        end,
     NextCursor =
         case xmerl_xpath:string("/ListBucketResult/NextContinuationToken/text()", Doc) of
             [#xmlText{value = V}] -> list_to_binary(V);
@@ -52,7 +55,7 @@ parse_iso8601(<<>>) ->
     0;
 parse_iso8601(Bin) ->
     try
-        S = unicode:characters_to_list(Bin),
+        S = binary_to_list(Bin),
         [Date, RestZ] = string:split(S, "T"),
         Time =
             case string:trim(RestZ, trailing, "Z") of
