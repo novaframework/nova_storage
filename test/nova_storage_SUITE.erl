@@ -1,7 +1,24 @@
 -module(nova_storage_SUITE).
 
--compile(export_all).
--compile(nowarn_export_all).
+-export([
+    all/0,
+    init_per_suite/1,
+    end_per_suite/1,
+    init_per_testcase/2,
+    end_per_testcase/2
+]).
+-export([
+    put_then_get_roundtrip/1,
+    head_returns_meta_only/1,
+    delete_removes_object/1,
+    copy_creates_destination/1,
+    exists_reflects_state/1,
+    get_returns_not_found_for_missing/1,
+    list_returns_objects_in_prefix/1,
+    max_size_rejects_oversize/1,
+    content_type_required_on_put/1,
+    sign_url_returns_not_supported_for_local/1
+]).
 
 -include_lib("common_test/include/ct.hrl").
 
