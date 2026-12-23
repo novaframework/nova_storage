@@ -226,30 +226,31 @@ is_https(<<"https://", _/binary>>) -> true;
 is_https(_) -> false.
 
 parse_url(Url) ->
-    Parsed = uri_string:parse(unicode:characters_to_list(Url)),
-    Scheme = list_to_binary(maps:get(scheme, Parsed, "https")),
-    Host = list_to_binary(maps:get(host, Parsed, "")),
+    #{} = Parsed = uri_string:parse(Url),
+    Scheme = url_part(scheme, Parsed, <<"https">>),
+    Host = url_part(host, Parsed, <<>>),
     Path =
-        case maps:get(path, Parsed, "/") of
-            "" -> <<"/">>;
-            P -> list_to_binary(P)
+        case url_part(path, Parsed, <<>>) of
+            <<>> -> <<"/">>;
+            P -> P
         end,
-    QueryRaw = maps:get(query, Parsed, ""),
-    QueryList = parse_query(QueryRaw),
+    QueryList = parse_query(url_part(query, Parsed, <<>>)),
     {Scheme, Host, Path, QueryList}.
 
-parse_query("") ->
+url_part(Key, Parsed, Default) ->
+    case maps:get(Key, Parsed, Default) of
+        Part when is_binary(Part) -> Part
+    end.
+
+parse_query(<<>>) ->
     [];
 parse_query(Q) ->
-    Pairs = uri_string:dissect_query(Q),
-    [
-        {to_bin(K), to_bin(V)}
-     || {K, V} <- Pairs
-    ].
+    case uri_string:dissect_query(Q) of
+        Pairs when is_list(Pairs) -> [{to_bin(K), to_bin(V)} || {K, V} <- Pairs]
+    end.
 
 to_bin(true) -> <<>>;
-to_bin(B) when is_binary(B) -> B;
-to_bin(L) when is_list(L) -> list_to_binary(L).
+to_bin(B) when is_binary(B) -> B.
 
 sort_and_encode_query(Pairs) ->
     Encoded = [{aws_encode(K), aws_encode(V)} || {K, V} <- Pairs],
