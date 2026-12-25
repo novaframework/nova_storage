@@ -173,7 +173,8 @@ The returned metadata is built from the response headers.
 -spec copy(nova_storage_adapter:key(), nova_storage_adapter:key(), #handle{}) ->
     {ok, nova_storage_adapter:object_meta()} | {error, term()}.
 copy(Source, Dest, #handle{bucket = Bucket} = H) ->
-    CopyHeader = {<<"x-amz-copy-source">>, <<"/", Bucket/binary, "/", Source/binary>>},
+    EncodedSource = nova_storage_sigv4:encode_path(Source),
+    CopyHeader = {<<"x-amz-copy-source">>, <<"/", Bucket/binary, "/", EncodedSource/binary>>},
     case do_request(<<"PUT">>, H, Dest, [], [CopyHeader], <<>>) of
         {ok, 200, RespHeaders, _} ->
             {ok,
@@ -305,9 +306,11 @@ resolve_secret(VarName) when is_binary(VarName) ->
     resolve_secret(binary_to_list(VarName)).
 
 key_url(#handle{endpoint = Endpoint, bucket = Bucket, addressing = virtual}, Key, Query) ->
-    add_query(<<(insert_subdomain(Endpoint, Bucket))/binary, "/", Key/binary>>, Query);
+    Path = nova_storage_sigv4:encode_path(Key),
+    add_query(<<(insert_subdomain(Endpoint, Bucket))/binary, "/", Path/binary>>, Query);
 key_url(#handle{endpoint = Endpoint, bucket = Bucket, addressing = path}, Key, Query) ->
-    add_query(<<Endpoint/binary, "/", Bucket/binary, "/", Key/binary>>, Query).
+    Path = nova_storage_sigv4:encode_path(Key),
+    add_query(<<Endpoint/binary, "/", Bucket/binary, "/", Path/binary>>, Query).
 
 insert_subdomain(Endpoint, Bucket) ->
     case binary:split(Endpoint, <<"://">>) of
@@ -318,7 +321,12 @@ insert_subdomain(Endpoint, Bucket) ->
 add_query(Url, []) ->
     Url;
 add_query(Url, Pairs) ->
-    Q = iolist_to_binary(lists:join($&, [<<K/binary, $=, V/binary>> || {K, V} <- Pairs])),
+    Q = iolist_to_binary(
+        lists:join($&, [
+            [nova_storage_sigv4:aws_encode(K), $=, nova_storage_sigv4:aws_encode(V)]
+         || {K, V} <- Pairs
+        ])
+    ),
     <<Url/binary, "?", Q/binary>>.
 
 do_request(Method, #handle{} = H, Key, Query, Headers, Body) ->
