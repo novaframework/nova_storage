@@ -168,7 +168,8 @@ delete(Key, #handle{} = H) ->
 -doc """
 Copy `Source` to `Dest` server-side with `x-amz-copy-source`.
 
-The returned metadata is built from the response headers.
+The CopyObject response does not describe the new object, so the returned
+metadata comes from a `head/2` of `Dest` after the copy.
 """.
 -spec copy(nova_storage_adapter:key(), nova_storage_adapter:key(), #handle{}) ->
     {ok, nova_storage_adapter:object_meta()} | {error, term()}.
@@ -176,11 +177,12 @@ copy(Source, Dest, #handle{bucket = Bucket} = H) ->
     EncodedSource = nova_storage_sigv4:encode_path(Source),
     CopyHeader = {<<"x-amz-copy-source">>, <<"/", Bucket/binary, "/", EncodedSource/binary>>},
     case do_request(<<"PUT">>, H, Dest, [], [CopyHeader], <<>>) of
-        {ok, 200, RespHeaders, _} ->
-            {ok,
-                build_meta(
-                    Dest, size_of(RespHeaders), content_type_of(RespHeaders), RespHeaders, #{}
-                )};
+        {ok, 200, _, _} ->
+            case head(Dest, H) of
+                {ok, _} = Ok -> Ok;
+                not_found -> {error, not_found};
+                {error, _} = E -> E
+            end;
         {ok, Status, _, Body} ->
             {error, {http_status, Status, Body}};
         {error, _} = E ->

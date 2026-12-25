@@ -12,7 +12,9 @@ all() ->
         clock_skew_rejected_above_2100,
         unsigned_payload_rejected_on_http,
         signing_key_derivation,
-        canonical_request_uses_sorted_query
+        canonical_request_uses_sorted_query,
+        host_header_keeps_port,
+        presign_keeps_port
     ].
 
 %% AWS published test vector: "get-vanilla"
@@ -110,3 +112,19 @@ canonical_request_uses_sorted_query(_Config) ->
     true = binary:match(Url, <<"a=2">>) =/= nomatch,
     true = binary:match(Url, <<"z=1">>) =/= nomatch,
     true = binary:match(Url, <<"X-Amz-Signature=">>) =/= nomatch.
+
+host_header_keeps_port(_Config) ->
+    Creds = #{access_key => ~"AKID", secret_key => ~"SKEY"},
+    RS = #{region => ~"us-east-1", service => ~"s3"},
+    {ok, Headers} = nova_storage_sigv4:sign_request(
+        ~"GET", ~"http://localhost:9000/bucket/k", [], <<>>, Creds, RS, 1693400160000
+    ),
+    {~"host", ~"localhost:9000"} = lists:keyfind(~"host", 1, Headers).
+
+presign_keeps_port(_Config) ->
+    Creds = #{access_key => ~"AKID", secret_key => ~"SKEY"},
+    RS = #{region => ~"us-east-1", service => ~"s3"},
+    {ok, Url} = nova_storage_sigv4:presign(
+        ~"GET", ~"http://localhost:9000/bucket/k", [], Creds, RS, 60, 1693400160000
+    ),
+    #{host := ~"localhost", port := 9000, path := ~"/bucket/k"} = uri_string:parse(Url).

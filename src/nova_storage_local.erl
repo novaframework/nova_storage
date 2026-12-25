@@ -57,9 +57,9 @@ Write `Body` to disk under `Key`.
 
 `content_type` defaults to `application/octet-stream` and `chunk_timeout`
 to 30000 ms. Each streaming chunk is fetched in a short-lived linked
-process. The returned metadata includes an `etag` (quoted hex MD5 of the
-body); the metadata stored on disk does not, so later `get/2` and `head/2`
-results carry no `etag`.
+process. The metadata, including an `etag` (quoted hex MD5 of the body),
+is stored alongside the body and returned unchanged by later `get/2` and
+`head/2` calls.
 
 Never returns an error tuple: a failed file operation raises a `badmatch`
 error, a chunk error raises `{stream_error, Reason}` and a chunk timeout
@@ -80,18 +80,21 @@ put(Key, Body, Opts, #handle{root = Root}) ->
     MetaTmp = <<MetaPath/binary, ".tmp">>,
     ContentType = maps:get(content_type, Opts, <<"application/octet-stream">>),
     UserMeta = maps:get(user_meta, Opts, #{}),
-    ok = write_meta(MetaTmp, Key, ContentType, UserMeta, 0),
+    ok = write_meta(MetaTmp, build_meta(Key, 0, ContentType, undefined, UserMeta)),
     Size = write_body(BodyTmp, Body, maps:get(chunk_timeout, Opts, 30_000)),
-    ok = write_meta(MetaTmp, Key, ContentType, UserMeta, Size),
+    Meta = build_meta(Key, Size, ContentType, etag_of(BodyTmp), UserMeta),
+    ok = write_meta(MetaTmp, Meta),
     ok = file:rename(BodyTmp, Path),
     ok = file:rename(MetaTmp, MetaPath),
-    {ok, build_meta(Key, Size, ContentType, etag_of(Path), UserMeta)}.
+    {ok, Meta}.
 
 -doc """
 Read the object under `Key` into memory.
 
 Returns `{error, corrupt}` when the metadata file exists but the body
-file does not, and `not_found` when there is no metadata file.
+file does not, or when the metadata file is not a JSON object, an error
+tuple when either file cannot be read, and `not_found` when there is no
+metadata file.
 """.
 -spec get(nova_storage_adapter:key(), #handle{}) ->
     {ok, binary(), nova_storage_adapter:object_meta()} | not_found | {error, term()}.
@@ -105,7 +108,9 @@ get(Key, #handle{root = Root}) ->
                 {error, _} = E -> E
             end;
         not_found ->
-            not_found
+            not_found;
+        {error, _} = MetaErr ->
+            MetaErr
     end.
 
 -doc false.
@@ -134,7 +139,9 @@ get_stream(Key, #handle{root = Root}) ->
                     E
             end;
         not_found ->
-            not_found
+            not_found;
+        {error, _} = MetaErr ->
+            MetaErr
     end.
 
 -doc """
@@ -160,7 +167,9 @@ delete(Key, #handle{root = Root}) ->
 Copy the body and metadata of `Source` to `Dest`.
 
 The copy keeps the source metadata, including `last_modified`, with `key`
-set to `Dest`. Returns `{error, not_found}` when `Source` does not exist.
+set to `Dest`. Returns `{error, not_found}` when `Source` does not exist
+and the metadata read error when its metadata file is corrupt or
+unreadable.
 """.
 -spec copy(nova_storage_adapter:key(), nova_storage_adapter:key(), #handle{}) ->
     {ok, nova_storage_adapter:object_meta()} | {error, term()}.
@@ -179,7 +188,9 @@ copy(Source, Dest, #handle{root = Root}) ->
                     E
             end;
         not_found ->
-            {error, not_found}
+            {error, not_found};
+        {error, _} = MetaErr ->
+            MetaErr
     end.
 
 -doc "Return whether a metadata file exists for `Key`.".
@@ -275,8 +286,7 @@ encode_byte(B) ->
 ensure_dir(Path) ->
     filelib:ensure_dir(Path).
 
-write_meta(Path, Key, ContentType, UserMeta, Size) ->
-    Meta = build_meta(Key, Size, ContentType, undefined, UserMeta),
+write_meta(Path, Meta) ->
     file:write_file(Path, encode_meta(Meta)).
 
 build_meta(Key, Size, ContentType, Etag, UserMeta) ->
