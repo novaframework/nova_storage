@@ -19,7 +19,8 @@
     content_type_required_on_put/1,
     sign_url_returns_not_supported_for_local/1,
     corrupt_meta_returns_error/1,
-    unreadable_meta_returns_error/1
+    unreadable_meta_returns_error/1,
+    etag_is_stored/1
 ]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -37,7 +38,8 @@ all() ->
         content_type_required_on_put,
         sign_url_returns_not_supported_for_local,
         corrupt_meta_returns_error,
-        unreadable_meta_returns_error
+        unreadable_meta_returns_error,
+        etag_is_stored
     ].
 
 init_per_suite(Config) ->
@@ -135,6 +137,16 @@ unreadable_meta_returns_error(Config) ->
     {error, eisdir} = nova_storage:get(suite, ~"u.txt"),
     {error, eisdir} = nova_storage:get_stream(suite, ~"u.txt"),
     {error, eisdir} = nova_storage:copy(suite, ~"u.txt", ~"u2.txt").
+
+etag_is_stored(_Config) ->
+    {ok, #{etag := Etag} = Put} = nova_storage:put(suite, ~"t.txt", ~"hello", #{
+        content_type => ~"text/plain"
+    }),
+    {ok, Head} = nova_storage:head(suite, ~"t.txt"),
+    Etag = maps:get(etag, Head),
+    {ok, _, Got} = nova_storage:get(suite, ~"t.txt"),
+    Etag = maps:get(etag, Got),
+    Put = Head.
 
 put_one(Config, Key) ->
     Root = ?config(root, Config),
