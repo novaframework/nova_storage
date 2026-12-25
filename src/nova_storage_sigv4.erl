@@ -21,9 +21,7 @@ S3-compatible endpoints. No external dependencies beyond OTP (`crypto`,
 
 ## Internals
 
-Signing key derivation is cached per `{Date, Region, Service, SecretKey}`
-key in the caller's process dictionary, since key derivation is the most
-expensive part of signing.
+The signing key is derived on every call; nothing is cached.
 """.
 
 -export([
