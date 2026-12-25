@@ -5,6 +5,12 @@ Filesystem adapter for `nova_storage`.
 Stores objects as `Root/<2-char-shard>/<url-encoded-key>` with a sidecar
 metadata file `<file>.meta` containing JSON.
 
+## Configuration
+
+`root` (required) is the directory objects are stored in. On start the
+directory is created if missing and leftover `.tmp` files under it are
+deleted.
+
 ## Atomicity
 
 Writes are atomic via the following sequence:
@@ -42,9 +48,30 @@ For local pre-signing in dev, use the S3 adapter against a Minio container.
 -record(state, {name :: atom(), root :: file:filename_all()}).
 -record(handle, {name :: atom(), root :: binary()}).
 
+-doc false.
 start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
+-doc """
+Write `Body` to disk under `Key`.
+
+`content_type` defaults to `application/octet-stream` and `chunk_timeout`
+to 30000 ms. Each streaming chunk is fetched in a short-lived linked
+process. The returned metadata includes an `etag` (quoted hex MD5 of the
+body); the metadata stored on disk does not, so later `get/2` and `head/2`
+results carry no `etag`.
+
+Never returns an error tuple: a failed file operation raises a `badmatch`
+error, a chunk error raises `{stream_error, Reason}` and a chunk timeout
+raises `{stream_timeout, Timeout}`.
+""".
+-spec put(
+    nova_storage_adapter:key(),
+    nova_storage_adapter:body(),
+    nova_storage_adapter:put_opts(),
+    #handle{}
+) ->
+    {ok, nova_storage_adapter:object_meta()}.
 put(Key, Body, Opts, #handle{root = Root}) ->
     Path = object_path(Root, Key),
     MetaPath = meta_path(Path),
@@ -60,6 +87,14 @@ put(Key, Body, Opts, #handle{root = Root}) ->
     ok = file:rename(MetaTmp, MetaPath),
     {ok, build_meta(Key, Size, ContentType, etag_of(Path), UserMeta)}.
 
+-doc """
+Read the object under `Key` into memory.
+
+Returns `{error, corrupt}` when the metadata file exists but the body
+file does not, and `not_found` when there is no metadata file.
+""".
+-spec get(nova_storage_adapter:key(), #handle{}) ->
+    {ok, binary(), nova_storage_adapter:object_meta()} | not_found | {error, term()}.
 get(Key, #handle{root = Root}) ->
     Path = object_path(Root, Key),
     case read_meta(meta_path(Path)) of
@@ -73,6 +108,7 @@ get(Key, #handle{root = Root}) ->
             not_found
     end.
 
+-doc false.
 get_stream(Key, #handle{root = Root}) ->
     Path = object_path(Root, Key),
     case read_meta(meta_path(Path)) of
@@ -101,16 +137,33 @@ get_stream(Key, #handle{root = Root}) ->
             not_found
     end.
 
+-doc """
+Read the metadata file for `Key`.
+
+Returns `{error, corrupt}` when the metadata file is not a JSON object.
+""".
+-spec head(nova_storage_adapter:key(), #handle{}) ->
+    {ok, nova_storage_adapter:object_meta()} | not_found | {error, term()}.
 head(Key, #handle{root = Root}) ->
     Path = object_path(Root, Key),
     read_meta(meta_path(Path)).
 
+-doc "Delete the body and metadata files for `Key`. Always returns `ok`, including for a missing key.".
+-spec delete(nova_storage_adapter:key(), #handle{}) -> ok.
 delete(Key, #handle{root = Root}) ->
     Path = object_path(Root, Key),
     _ = file:delete(meta_path(Path)),
     _ = file:delete(Path),
     ok.
 
+-doc """
+Copy the body and metadata of `Source` to `Dest`.
+
+The copy keeps the source metadata, including `last_modified`, with `key`
+set to `Dest`. Returns `{error, not_found}` when `Source` does not exist.
+""".
+-spec copy(nova_storage_adapter:key(), nova_storage_adapter:key(), #handle{}) ->
+    {ok, nova_storage_adapter:object_meta()} | {error, term()}.
 copy(Source, Dest, #handle{root = Root}) ->
     SrcPath = object_path(Root, Source),
     DestPath = object_path(Root, Dest),
@@ -129,13 +182,27 @@ copy(Source, Dest, #handle{root = Root}) ->
             {error, not_found}
     end.
 
+-doc "Return whether a metadata file exists for `Key`.".
+-spec exists(nova_storage_adapter:key(), #handle{}) -> boolean().
 exists(Key, #handle{root = Root}) ->
     Path = object_path(Root, Key),
     filelib:is_regular(meta_path(Path)).
 
+-doc "Not supported by this adapter. Always returns `{error, not_supported}`.".
+-spec sign_url(nova_storage_adapter:key(), get | put, nova_storage_adapter:sign_opts(), term()) ->
+    {error, not_supported}.
 sign_url(_Key, _Method, _Opts, _State) ->
     {error, not_supported}.
 
+-doc """
+List objects whose key starts with `Prefix`, sorted by key.
+
+Reads every metadata file under the root on each call. `limit` defaults to
+1000. The returned cursor is the last key of the page, or `done` when no
+keys remain.
+""".
+-spec list(binary(), nova_storage_adapter:list_opts(), #handle{}) ->
+    {ok, [nova_storage_adapter:object_meta()], binary() | done}.
 list(Prefix, Opts, #handle{root = Root}) ->
     Limit = maps:get(limit, Opts, 1000),
     Cursor = maps:get(cursor, Opts, undefined),
@@ -159,6 +226,7 @@ list(Prefix, Opts, #handle{root = Root}) ->
         end,
     {ok, Metas, NextCursor}.
 
+-doc false.
 init({Name, Opts}) ->
     <<_/binary>> = Root = unicode:characters_to_binary(maps:get(root, Opts)),
     ok = filelib:ensure_path(Root),
@@ -167,8 +235,11 @@ init({Name, Opts}) ->
     ok = nova_storage_registry:register(Name, ?MODULE, Handle),
     {ok, #state{name = Name, root = Root}}.
 
+-doc false.
 handle_call(_, _, S) -> {reply, {error, unknown_call}, S}.
+-doc false.
 handle_cast(_, S) -> {noreply, S}.
+-doc false.
 handle_info(_, S) -> {noreply, S}.
 
 %% Internal
