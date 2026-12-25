@@ -321,16 +321,18 @@ read_meta(Path) ->
     end.
 
 atomize_meta(Map) ->
-    maps:fold(
-        fun
-            (K, V, Acc) when is_binary(K) ->
-                Acc#{binary_to_atom(K) => V};
-            (K, V, Acc) ->
-                Acc#{K => V}
-        end,
-        #{},
-        Map
-    ).
+    #{
+        Atom => maps:get(Bin, Map)
+     || {Bin, Atom} <- [
+            {~"key", key},
+            {~"size", size},
+            {~"content_type", content_type},
+            {~"etag", etag},
+            {~"last_modified", last_modified},
+            {~"user_meta", user_meta}
+        ],
+        is_map_key(Bin, Map)
+    }.
 
 write_body(Path, Body, _Timeout) when is_binary(Body); is_list(Body) ->
     ok = file:write_file(Path, Body),
