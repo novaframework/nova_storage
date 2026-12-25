@@ -17,7 +17,9 @@
     list_returns_objects_in_prefix/1,
     max_size_rejects_oversize/1,
     content_type_required_on_put/1,
-    sign_url_returns_not_supported_for_local/1
+    sign_url_returns_not_supported_for_local/1,
+    corrupt_meta_returns_error/1,
+    unreadable_meta_returns_error/1
 ]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -33,7 +35,9 @@ all() ->
         list_returns_objects_in_prefix,
         max_size_rejects_oversize,
         content_type_required_on_put,
-        sign_url_returns_not_supported_for_local
+        sign_url_returns_not_supported_for_local,
+        corrupt_meta_returns_error,
+        unreadable_meta_returns_error
     ].
 
 init_per_suite(Config) ->
@@ -116,6 +120,27 @@ content_type_required_on_put(_Config) ->
 
 sign_url_returns_not_supported_for_local(_Config) ->
     {error, not_supported} = nova_storage:sign_url(suite, <<"k">>, get).
+
+corrupt_meta_returns_error(Config) ->
+    MetaPath = put_one(Config, ~"c.txt"),
+    ok = file:write_file(MetaPath, ~"not json"),
+    {error, corrupt} = nova_storage:get(suite, ~"c.txt"),
+    {error, corrupt} = nova_storage:get_stream(suite, ~"c.txt"),
+    {error, corrupt} = nova_storage:copy(suite, ~"c.txt", ~"c2.txt").
+
+unreadable_meta_returns_error(Config) ->
+    MetaPath = put_one(Config, ~"u.txt"),
+    ok = file:delete(MetaPath),
+    ok = file:make_dir(MetaPath),
+    {error, eisdir} = nova_storage:get(suite, ~"u.txt"),
+    {error, eisdir} = nova_storage:get_stream(suite, ~"u.txt"),
+    {error, eisdir} = nova_storage:copy(suite, ~"u.txt", ~"u2.txt").
+
+put_one(Config, Key) ->
+    Root = ?config(root, Config),
+    {ok, _} = nova_storage:put(suite, Key, ~"x", #{content_type => ~"text/plain"}),
+    [MetaPath] = filelib:wildcard(filename:join([Root, "*", "*.meta"])),
+    MetaPath.
 
 %% Helpers
 

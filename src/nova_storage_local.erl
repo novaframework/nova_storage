@@ -91,7 +91,9 @@ put(Key, Body, Opts, #handle{root = Root}) ->
 Read the object under `Key` into memory.
 
 Returns `{error, corrupt}` when the metadata file exists but the body
-file does not, and `not_found` when there is no metadata file.
+file does not, or when the metadata file is not a JSON object, an error
+tuple when either file cannot be read, and `not_found` when there is no
+metadata file.
 """.
 -spec get(nova_storage_adapter:key(), #handle{}) ->
     {ok, binary(), nova_storage_adapter:object_meta()} | not_found | {error, term()}.
@@ -105,7 +107,9 @@ get(Key, #handle{root = Root}) ->
                 {error, _} = E -> E
             end;
         not_found ->
-            not_found
+            not_found;
+        {error, _} = MetaErr ->
+            MetaErr
     end.
 
 -doc false.
@@ -134,7 +138,9 @@ get_stream(Key, #handle{root = Root}) ->
                     E
             end;
         not_found ->
-            not_found
+            not_found;
+        {error, _} = MetaErr ->
+            MetaErr
     end.
 
 -doc """
@@ -160,7 +166,9 @@ delete(Key, #handle{root = Root}) ->
 Copy the body and metadata of `Source` to `Dest`.
 
 The copy keeps the source metadata, including `last_modified`, with `key`
-set to `Dest`. Returns `{error, not_found}` when `Source` does not exist.
+set to `Dest`. Returns `{error, not_found}` when `Source` does not exist
+and the metadata read error when its metadata file is corrupt or
+unreadable.
 """.
 -spec copy(nova_storage_adapter:key(), nova_storage_adapter:key(), #handle{}) ->
     {ok, nova_storage_adapter:object_meta()} | {error, term()}.
@@ -179,7 +187,9 @@ copy(Source, Dest, #handle{root = Root}) ->
                     E
             end;
         not_found ->
-            {error, not_found}
+            {error, not_found};
+        {error, _} = MetaErr ->
+            MetaErr
     end.
 
 -doc "Return whether a metadata file exists for `Key`.".
