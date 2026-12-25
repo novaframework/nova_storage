@@ -37,7 +37,9 @@ expensive part of signing.
     canonical_request/6,
     string_to_sign/4,
     derive_signing_key/4,
-    signature/2
+    signature/2,
+    aws_encode/1,
+    encode_path/1
 ]).
 
 -doc """
@@ -80,6 +82,10 @@ sign_request(Method, Url, Headers, Body, Creds, RegionService) ->
 
 -doc """
 Sign a request at the given time `NowMs` (Unix milliseconds).
+
+`Url` must be percent-encoded, for example with `encode_path/1` and
+`aws_encode/1`. Its path is decoded and re-encoded segment by segment for
+the canonical URI, so the signed path matches the path on the wire.
 
 Returns `Headers` with `host`, `x-amz-date`, `x-amz-content-sha256`,
 `x-amz-security-token` (when the credentials carry a session token) and
@@ -139,6 +145,8 @@ presign(Method, Url, Headers, Creds, RegionService, ExpiresIn) ->
 
 -doc """
 Build a presigned URL valid for `ExpiresIn` seconds from `NowMs`.
+
+`Url` must be percent-encoded, as for `sign_request/7`.
 
 Only the `host` header is signed; a `host` entry in `Headers` overrides the
 host taken from `Url`, and other headers are ignored. The payload is always
@@ -324,7 +332,7 @@ parse_url(Url) ->
     Path =
         case url_part(path, Parsed, <<>>) of
             <<>> -> <<"/">>;
-            P -> P
+            P -> percent_decode(P)
         end,
     QueryList = parse_query(url_part(query, Parsed, <<>>)),
     {Scheme, Host, Path, QueryList}.
@@ -332,6 +340,11 @@ parse_url(Url) ->
 url_part(Key, Parsed, Default) ->
     case maps:get(Key, Parsed, Default) of
         Part when is_binary(Part) -> Part
+    end.
+
+percent_decode(Path) ->
+    case uri_string:percent_decode(Path) of
+        Decoded when is_binary(Decoded) -> Decoded
     end.
 
 parse_query(<<>>) ->
@@ -391,13 +404,25 @@ maybe_session_token(Headers, _) ->
 
 build_url(Scheme, Host, Path, Query) ->
     QueryStr = sort_and_encode_query(Query),
-    iolist_to_binary([Scheme, "://", Host, Path, "?", QueryStr]).
+    iolist_to_binary([Scheme, "://", Host, encode_path(Path), "?", QueryStr]).
 
+-doc """
+Percent-encode each `/`-separated segment of `Path` with `aws_encode/1`,
+keeping the slashes. Use it to build request URLs whose path matches the
+canonical URI.
+""".
+-spec encode_path(binary()) -> binary().
 encode_path(Path) ->
     Segments = binary:split(Path, <<"/">>, [global]),
     Encoded = [aws_encode(S) || S <- Segments],
     iolist_to_binary(lists:join(<<"/">>, Encoded)).
 
+-doc """
+Percent-encode `B` the way SigV4 requires: unreserved characters
+(`A-Z a-z 0-9 - . _ ~`) pass through, every other byte becomes `%XX` with
+upper-case hex.
+""".
+-spec aws_encode(binary()) -> binary().
 aws_encode(B) when is_binary(B) ->
     iolist_to_binary([encode_char(C) || <<C>> <= B]).
 

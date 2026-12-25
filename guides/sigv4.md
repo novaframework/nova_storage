@@ -21,16 +21,22 @@ addressing).
 
 ## URL encoding rules
 
-The #1 SigV4 bug is URL encoding. The private `aws_encode` helper in
-`nova_storage_sigv4` implements AWS's exact rules:
+The #1 SigV4 bug is URL encoding. `nova_storage_sigv4:aws_encode/1`
+implements AWS's exact rules:
 
 - Unreserved characters `[A-Za-z0-9-._~]` pass through unchanged.
 - Every other byte becomes `%HH` in upper case hex.
-- The canonical URI applies `aws_encode` per path segment; the canonical
-  query string applies `aws_encode` to keys and values independently.
+- The canonical URI applies `aws_encode/1` per path segment; the canonical
+  query string applies `aws_encode/1` to keys and values independently.
 
 `/` is preserved as a path separator (encoded per segment, then joined),
 not double-encoded.
+
+`nova_storage_s3` builds request URLs, query strings and the
+`x-amz-copy-source` header with `nova_storage_sigv4:encode_path/1` and
+`nova_storage_sigv4:aws_encode/1`, so what goes on the wire matches the
+canonical request. The signer decodes the URL path before re-encoding it,
+so an encoded URL is not encoded twice.
 
 ## Property tests
 
