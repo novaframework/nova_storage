@@ -11,9 +11,12 @@ values are in milliseconds. All sizes are in bytes.
 `put` may receive `Body` as `iodata()` (small objects) or `{stream, ChunkFun}`
 where `ChunkFun` is `fun(() -> {chunk, binary()} | eof | {error, term()})`.
 
-`ChunkFun` is called by the adapter, **in the adapter's process,
-synchronously**. Producers must not block waiting on the adapter (`gen_server`
-deadlock) and must respect the configured `chunk_timeout`.
+Callbacks run in the process that called `nova_storage`, not in the
+adapter's own process. The bundled adapters call `ChunkFun` once per chunk,
+each time in a short-lived process linked to the caller, and give up with
+`{stream_timeout, Timeout}` when a call takes longer than `chunk_timeout`.
+A `ChunkFun` that relies on its own process dictionary or mailbox will
+therefore not see the caller's.
 
 `get_stream` returns a `ChunkFun` that the caller pulls from until `eof`.
 

@@ -13,16 +13,21 @@ deleted.
 
 ## Atomicity
 
-Writes are atomic via the following sequence:
+Writes go through temporary files and renames:
 
-1. Write metadata to `<file>.meta.tmp`, fsync.
-2. Write body to `<file>.tmp`, fsync.
-3. Rename body file (atomic on same filesystem).
-4. Rename metadata file (atomic on same filesystem).
+1. Write metadata to `<file>.meta.tmp`.
+2. Write body to `<file>.tmp` (fsynced for streaming bodies only).
+3. Rewrite `<file>.meta.tmp` with the final size.
+4. Rename the body file (atomic on the same filesystem).
+5. Rename the metadata file (atomic on the same filesystem).
 
-A crash between step 3 and 4 leaves a body without metadata; `get/2` returns
-`{error, corrupt}` for these. A crash before step 3 leaves only `.tmp` files
-which are reaped on startup.
+Metadata writes are not fsynced, so a power loss can lose a recent write.
+A crash before step 4 leaves only `.tmp` files, which are deleted on
+startup. A crash between steps 4 and 5 leaves the new body next to the
+previous metadata file: a new key then reads as `not_found`, and an
+overwritten key reads the new body with the old metadata. `get/2` returns
+`{error, corrupt}` only when the metadata file exists but the body does
+not.
 
 ## Streaming
 

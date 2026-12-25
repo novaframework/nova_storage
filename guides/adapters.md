@@ -15,8 +15,11 @@ Configuration:
 | `root`     | yes      | Directory; created on startup.              |
 | `max_size` | no       | Per-put byte ceiling. Default `infinity`.   |
 
-Writes are atomic via `tmp`-file + `rename`. A crash between body-rename and
-metadata-rename leaves a corrupt object; `get/2` returns `{error, corrupt}`.
+Writes go through `tmp` files and `rename`. A crash between the body rename
+and the metadata rename leaves the new body next to the previous metadata
+file: a new key reads as `not_found`, an overwritten key reads the new body
+with the old metadata. `get/2` returns `{error, corrupt}` only when a
+metadata file has no body. Metadata writes are not fsynced.
 
 `sign_url/3,4` returns `{error, not_supported}` for the local adapter. For
 local pre-signing in development, run Minio in a container and use the S3
@@ -53,5 +56,7 @@ Object Storage, Minio, and B2.
    `init/1`.
 4. The `State` is opaque to `nova_storage` and passed back to each callback.
 
-Adapters may execute work in their own gen_server or in the caller's
-process. The contract is the return values, not the topology.
+Callbacks are called directly in the process that called `nova_storage`;
+the adapter's own process only owns the registration. Adapters may still
+hand work to their own process. The contract is the return values, not the
+topology.
