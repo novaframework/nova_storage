@@ -30,4 +30,5 @@ jobs:
       enable-dependency-submission: true
       enable-mutate: true
       enable-summary: true
+      audit-provenance: true
     secrets: inherit
