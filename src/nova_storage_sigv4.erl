@@ -84,7 +84,8 @@ Sign a request at the given time `NowMs` (Unix milliseconds).
 Returns `Headers` with `host`, `x-amz-date`, `x-amz-content-sha256`,
 `x-amz-security-token` (when the credentials carry a session token) and
 `authorization` added. Existing headers with those names are replaced,
-except that a caller-supplied `host` value is kept. The payload hash is the
+except that a caller-supplied `host` value is kept. The `host` taken from
+`Url` includes its port unless it is the scheme default. The payload hash is the
 SHA-256 of `Body`, or `UNSIGNED-PAYLOAD` when `Body` is `unsigned_payload`.
 
 Returns `{error, system_clock_unset}` when `NowMs` falls outside the years
@@ -320,7 +321,7 @@ is_https(_) -> false.
 parse_url(Url) ->
     #{} = Parsed = uri_string:parse(Url),
     Scheme = url_part(scheme, Parsed, <<"https">>),
-    Host = url_part(host, Parsed, <<>>),
+    Host = with_port(Scheme, url_part(host, Parsed, <<>>), maps:get(port, Parsed, undefined)),
     Path =
         case url_part(path, Parsed, <<>>) of
             <<>> -> <<"/">>;
@@ -328,6 +329,15 @@ parse_url(Url) ->
         end,
     QueryList = parse_query(url_part(query, Parsed, <<>>)),
     {Scheme, Host, Path, QueryList}.
+
+with_port(_Scheme, Host, undefined) ->
+    Host;
+with_port(<<"https">>, Host, 443) ->
+    Host;
+with_port(<<"http">>, Host, 80) ->
+    Host;
+with_port(_Scheme, Host, Port) when is_integer(Port) ->
+    <<Host/binary, ":", (integer_to_binary(Port))/binary>>.
 
 url_part(Key, Parsed, Default) ->
     case maps:get(Key, Parsed, Default) of
