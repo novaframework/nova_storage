@@ -40,20 +40,33 @@ expensive part of signing.
     signature/2
 ]).
 
+-doc """
+Signing credentials. `session_token` is added as `x-amz-security-token`
+when present (request signing only).
+""".
 -type credentials() :: #{
     access_key := binary(),
     secret_key := binary(),
     session_token => binary()
 }.
+-doc "Region and service name that form the credential scope, for example `#{region => <<\"eu-west-1\">>, service => <<\"s3\">>}`.".
 -type region_service() :: #{
     region := binary(),
     service := binary()
 }.
+-doc "HTTP headers as `{Name, Value}` binary pairs.".
 -type headers() :: [{binary(), binary()}].
+-doc "HTTP method as an upper-case binary, for example `<<\"GET\">>`.".
 -type method() :: binary().
 
 -export_type([credentials/0, region_service/0]).
 
+-doc """
+Sign a request with an `Authorization` header using the current system time.
+
+Equivalent to `sign_request/7` with `NowMs` set to
+`erlang:system_time(millisecond)`.
+""".
 -spec sign_request(
     method(),
     Url :: binary(),
@@ -65,6 +78,28 @@ expensive part of signing.
 sign_request(Method, Url, Headers, Body, Creds, RegionService) ->
     sign_request(Method, Url, Headers, Body, Creds, RegionService, erlang:system_time(millisecond)).
 
+-doc """
+Sign a request at the given time `NowMs` (Unix milliseconds).
+
+Returns `Headers` with `host`, `x-amz-date`, `x-amz-content-sha256`,
+`x-amz-security-token` (when the credentials carry a session token) and
+`authorization` added. Existing headers with those names are replaced,
+except that a caller-supplied `host` value is kept. The payload hash is the
+SHA-256 of `Body`, or `UNSIGNED-PAYLOAD` when `Body` is `unsigned_payload`.
+
+Returns `{error, system_clock_unset}` when `NowMs` falls outside the years
+2020 to 2100, and `{error, unsigned_payload_requires_https}` for an
+unsigned payload on a non-`https://` URL.
+""".
+-spec sign_request(
+    method(),
+    Url :: binary(),
+    Headers :: headers(),
+    Body :: binary() | unsigned_payload,
+    credentials(),
+    region_service(),
+    NowMs :: integer()
+) -> {ok, headers()} | {error, term()}.
 sign_request(Method, Url, Headers, Body, Creds, RegionService, NowMs) ->
     case check_clock(NowMs) of
         ok ->
@@ -85,6 +120,12 @@ sign_request(Method, Url, Headers, Body, Creds, RegionService, NowMs) ->
             Error
     end.
 
+-doc """
+Build a presigned URL using the current system time.
+
+Equivalent to `presign/7` with `NowMs` set to
+`erlang:system_time(millisecond)`.
+""".
 -spec presign(
     method(),
     Url :: binary(),
@@ -96,6 +137,25 @@ sign_request(Method, Url, Headers, Body, Creds, RegionService, NowMs) ->
 presign(Method, Url, Headers, Creds, RegionService, ExpiresIn) ->
     presign(Method, Url, Headers, Creds, RegionService, ExpiresIn, erlang:system_time(millisecond)).
 
+-doc """
+Build a presigned URL valid for `ExpiresIn` seconds from `NowMs`.
+
+Only the `host` header is signed; a `host` entry in `Headers` overrides the
+host taken from `Url`, and other headers are ignored. The payload is always
+`UNSIGNED-PAYLOAD`. The returned URL carries the `X-Amz-*` query
+parameters, sorted and percent-encoded together with any query already in
+`Url`. Returns `{error, system_clock_unset}` when `NowMs` falls outside the
+years 2020 to 2100.
+""".
+-spec presign(
+    method(),
+    Url :: binary(),
+    Headers :: headers(),
+    credentials(),
+    region_service(),
+    ExpiresIn :: pos_integer(),
+    NowMs :: integer()
+) -> {ok, binary()} | {error, term()}.
 presign(Method, Url, Headers, Creds, RegionService, ExpiresIn, NowMs) ->
     case check_clock(NowMs) of
         ok ->
@@ -138,6 +198,22 @@ presign(Method, Url, Headers, Creds, RegionService, ExpiresIn, NowMs) ->
 
 %% --- Internals exposed for tests ---
 
+-doc """
+Build the SigV4 canonical request.
+
+Each segment of `Path` is percent-encoded; `CanonicalQuery`,
+`CanonicalHeaders` (newline-terminated `name:value` lines) and
+`SignedHeaders` (semicolon-separated names) are used as given. Exposed for
+tests against the AWS reference vectors.
+""".
+-spec canonical_request(
+    method(),
+    Path :: binary(),
+    CanonicalQuery :: binary(),
+    CanonicalHeaders :: binary(),
+    SignedHeaders :: binary(),
+    PayloadHash :: binary()
+) -> binary().
 canonical_request(Method, Path, CanonicalQuery, CanonicalHeaders, SignedHeaders, PayloadHash) ->
     iolist_to_binary([
         Method,
@@ -153,6 +229,13 @@ canonical_request(Method, Path, CanonicalQuery, CanonicalHeaders, SignedHeaders,
         PayloadHash
     ]).
 
+-doc """
+Build the SigV4 string to sign from the request time (`YYYYMMDDTHHMMSSZ`),
+the credential scope, the canonical request and the algorithm name.
+""".
+-spec string_to_sign(
+    AmzDate :: binary(), Scope :: binary(), CanonicalRequest :: binary(), Algorithm :: binary()
+) -> binary().
 string_to_sign(AmzDate, Scope, CanonicalRequest, Algorithm) ->
     iolist_to_binary([
         Algorithm,
@@ -164,12 +247,21 @@ string_to_sign(AmzDate, Scope, CanonicalRequest, Algorithm) ->
         hex_lower(crypto:hash(sha256, CanonicalRequest))
     ]).
 
+-doc """
+Derive the SigV4 signing key by chaining HMAC-SHA256 over the date
+(`YYYYMMDD`), region, service and `aws4_request`. Returns raw bytes.
+""".
+-spec derive_signing_key(
+    SecretKey :: binary(), DateStamp :: binary(), Region :: binary(), Service :: binary()
+) -> binary().
 derive_signing_key(SecretKey, DateStamp, Region, Service) ->
     KDate = hmac(<<"AWS4", SecretKey/binary>>, DateStamp),
     KRegion = hmac(KDate, Region),
     KService = hmac(KRegion, Service),
     hmac(KService, <<"aws4_request">>).
 
+-doc "Return the lower-case hex HMAC-SHA256 of `StringToSign` under `SigningKey`.".
+-spec signature(SigningKey :: binary(), StringToSign :: binary()) -> binary().
 signature(SigningKey, StringToSign) ->
     hex_lower(hmac(SigningKey, StringToSign)).
 

@@ -22,6 +22,10 @@ B2 (S3-compatible endpoint).
 }
 ```
 
+`bucket` and `region` are required. `access_key`, `secret_key` and
+`session_token` are the names of environment variables, read once when the
+store starts; the start fails if one of them is unset.
+
 R2 / Scaleway / Minio: supply `endpoint` and prefer `addressing_style => path`
 for Minio, `virtual` for R2 + AWS, either for Scaleway.
 
@@ -55,9 +59,26 @@ is deferred to v0.2.
     creds :: nova_storage_sigv4:credentials()
 }).
 
+-doc false.
 start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
+-doc """
+Upload `Body` with a single `PUT` request.
+
+A streaming body is read fully into memory first. `content_type` defaults
+to `application/octet-stream` and `user_meta` is sent as `x-amz-meta-*`
+headers. Any status other than 200 returns
+`{error, {http_status, Status, ResponseBody}}`. In the returned metadata
+`last_modified` is the local time of the call, not the server's.
+""".
+-spec put(
+    nova_storage_adapter:key(),
+    nova_storage_adapter:body(),
+    nova_storage_adapter:put_opts(),
+    #handle{}
+) ->
+    {ok, nova_storage_adapter:object_meta()} | {error, term()}.
 put(Key, Body, Opts, #handle{} = H) ->
     ContentType = maps:get(content_type, Opts, <<"application/octet-stream">>),
     UserMeta = maps:get(user_meta, Opts, #{}),
@@ -76,6 +97,16 @@ put(Key, Body, Opts, #handle{} = H) ->
             E
     end.
 
+-doc """
+Download the object under `Key`.
+
+Metadata comes from the response headers (`content-type`, `etag`,
+`x-amz-meta-*`); `last_modified` is the local time of the call. A 404
+returns `not_found`, any other non-200 status
+`{error, {http_status, Status, ResponseBody}}`.
+""".
+-spec get(nova_storage_adapter:key(), #handle{}) ->
+    {ok, binary(), nova_storage_adapter:object_meta()} | not_found | {error, term()}.
 get(Key, #handle{} = H) ->
     case do_request(<<"GET">>, H, Key, [], [], <<>>) of
         {ok, 200, RespHeaders, Body} ->
@@ -89,6 +120,16 @@ get(Key, #handle{} = H) ->
             E
     end.
 
+-doc """
+Download the object under `Key` and return it as a single-chunk stream.
+
+The whole body is held in memory. The chunk fun tracks progress in the
+process dictionary of whichever process calls it.
+""".
+-spec get_stream(nova_storage_adapter:key(), #handle{}) ->
+    {ok, nova_storage_adapter:chunk_fun(), nova_storage_adapter:object_meta()}
+    | not_found
+    | {error, term()}.
 get_stream(Key, #handle{} = H) ->
     case get(Key, H) of
         {ok, Body, Meta} ->
@@ -97,6 +138,9 @@ get_stream(Key, #handle{} = H) ->
             Other
     end.
 
+-doc "Fetch object metadata with a `HEAD` request. `size` is taken from `content-length`.".
+-spec head(nova_storage_adapter:key(), #handle{}) ->
+    {ok, nova_storage_adapter:object_meta()} | not_found | {error, term()}.
 head(Key, #handle{} = H) ->
     case do_request(<<"HEAD">>, H, Key, [], [], <<>>) of
         {ok, 200, RespHeaders, _} ->
@@ -112,6 +156,8 @@ head(Key, #handle{} = H) ->
             E
     end.
 
+-doc "Delete the object under `Key`. Status 200 or 204 returns `ok`.".
+-spec delete(nova_storage_adapter:key(), #handle{}) -> ok | {error, term()}.
 delete(Key, #handle{} = H) ->
     case do_request(<<"DELETE">>, H, Key, [], [], <<>>) of
         {ok, S, _, _} when S =:= 204; S =:= 200 -> ok;
@@ -119,6 +165,13 @@ delete(Key, #handle{} = H) ->
         {error, _} = E -> E
     end.
 
+-doc """
+Copy `Source` to `Dest` server-side with `x-amz-copy-source`.
+
+The returned metadata is built from the response headers.
+""".
+-spec copy(nova_storage_adapter:key(), nova_storage_adapter:key(), #handle{}) ->
+    {ok, nova_storage_adapter:object_meta()} | {error, term()}.
 copy(Source, Dest, #handle{bucket = Bucket} = H) ->
     CopyHeader = {<<"x-amz-copy-source">>, <<"/", Bucket/binary, "/", Source/binary>>},
     case do_request(<<"PUT">>, H, Dest, [], [CopyHeader], <<>>) of
@@ -133,6 +186,8 @@ copy(Source, Dest, #handle{bucket = Bucket} = H) ->
             E
     end.
 
+-doc "Return whether `Key` exists, using `head/2`.".
+-spec exists(nova_storage_adapter:key(), #handle{}) -> boolean() | {error, term()}.
 exists(Key, #handle{} = H) ->
     case head(Key, H) of
         {ok, _} -> true;
@@ -140,6 +195,14 @@ exists(Key, #handle{} = H) ->
         {error, _} = E -> E
     end.
 
+-doc """
+Return a presigned `GET` URL for `Key`.
+
+`expires_in` defaults to 3600 seconds. `put` returns
+`{error, put_signing_in_v0_2}`.
+""".
+-spec sign_url(nova_storage_adapter:key(), get | put, nova_storage_adapter:sign_opts(), #handle{}) ->
+    {ok, binary()} | {error, term()}.
 sign_url(Key, get, Opts, #handle{} = H) ->
     ExpiresIn = maps:get(expires_in, Opts, 3600),
     Url = key_url(H, Key, []),
@@ -154,6 +217,14 @@ sign_url(Key, get, Opts, #handle{} = H) ->
 sign_url(_Key, put, _Opts, _State) ->
     {error, put_signing_in_v0_2}.
 
+-doc """
+List objects with `ListObjectsV2`.
+
+`limit` is sent as `max-keys` (default 1000) and `cursor` as the
+continuation token. Listed metadata has no `content_type`.
+""".
+-spec list(binary(), nova_storage_adapter:list_opts(), #handle{}) ->
+    {ok, [nova_storage_adapter:object_meta()], binary() | done} | {error, term()}.
 list(Prefix, Opts, #handle{} = H) ->
     Query0 = [
         {<<"list-type">>, <<"2">>},
@@ -176,6 +247,7 @@ list(Prefix, Opts, #handle{} = H) ->
             E
     end.
 
+-doc false.
 init({Name, Opts}) ->
     Bucket = required(bucket, Opts),
     Region = required(region, Opts),
@@ -203,8 +275,11 @@ init({Name, Opts}) ->
     ok = nova_storage_registry:register(Name, ?MODULE, Handle),
     {ok, #state{name = Name, handle = Handle}}.
 
+-doc false.
 handle_call(_, _, S) -> {reply, {error, unknown_call}, S}.
+-doc false.
 handle_cast(_, S) -> {noreply, S}.
+-doc false.
 handle_info(_, S) -> {noreply, S}.
 
 %% Internal

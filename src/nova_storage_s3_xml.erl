@@ -10,6 +10,14 @@ deps. Intentionally narrow — extracts only the fields nova_storage needs.
 
 -include_lib("xmerl/include/xmerl.hrl").
 
+-doc """
+Parse a `ListObjectsV2` XML response body.
+
+Returns one metadata map per `Contents` entry (key, size, etag when present,
+`last_modified` in Unix milliseconds or 0 when absent or unparsable, and an
+empty `user_meta`) plus the `NextContinuationToken`, or `done` when the
+response has none. Crashes on a body that is empty or not well-formed XML.
+""".
 -spec parse_list_v2(binary()) -> {[map()], binary() | done}.
 parse_list_v2(Body) ->
     [_ | _] = Chars = unicode:characters_to_list(Body),

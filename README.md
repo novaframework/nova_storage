@@ -66,7 +66,9 @@ rebar3 mutate
 
 ## Documentation
 
-See the [guides](guides/) directory.
+See the guides: [Getting Started](guides/getting-started.md),
+[Adapters](guides/adapters.md), [SigV4 Internals](guides/sigv4.md) and
+[Telemetry](guides/telemetry.md).
 
 ## License
 

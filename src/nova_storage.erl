@@ -52,10 +52,23 @@ out of scope.
     list/3
 ]).
 
+-doc "Name of a configured store; the key in the `stores` application environment map.".
 -type store_name() :: atom().
 
 -export_type([store_name/0]).
 
+-doc """
+Store `Body` under `Key` in the store `StoreName`.
+
+`Opts` must contain `content_type`; without it the call raises
+`error(content_type_required)`. When the store config sets `max_size` and
+`Body` is `iodata()`, a body larger than the limit returns
+`{error, {object_too_large, Size, Max}}` without calling the adapter.
+Streaming bodies are not size-checked here. Returns
+`{error, not_found}` if no store is registered under `StoreName`.
+
+Emits `[nova_storage, put, start | stop | exception]` telemetry events.
+""".
 -spec put(
     store_name(),
     nova_storage_adapter:key(),
@@ -75,6 +88,13 @@ put(StoreName, Key, Body, Opts) ->
         end
     end).
 
+-doc """
+Read the whole object under `Key`.
+
+Returns `not_found` when the object does not exist and `{error, not_found}`
+when no store is registered under `StoreName`. Emits
+`[nova_storage, get, ...]` telemetry events.
+""".
 -spec get(store_name(), nova_storage_adapter:key()) ->
     {ok, iodata(), nova_storage_adapter:object_meta()} | not_found | {error, term()}.
 get(StoreName, Key) ->
@@ -84,6 +104,14 @@ get(StoreName, Key) ->
         end)
     end).
 
+-doc """
+Open the object under `Key` for streaming reads.
+
+Returns a chunk fun to pull from until it returns `eof`. See
+`nova_storage_adapter` for the chunk protocol and the adapter docs for how
+each adapter streams. Returns `{error, not_found}` for an unknown store.
+Emits `[nova_storage, get_stream, ...]` telemetry events.
+""".
 -spec get_stream(store_name(), nova_storage_adapter:key()) ->
     {ok, nova_storage_adapter:chunk_fun(), nova_storage_adapter:object_meta()}
     | not_found
@@ -95,6 +123,12 @@ get_stream(StoreName, Key) ->
         end)
     end).
 
+-doc """
+Return the metadata of the object under `Key` without its body.
+
+Returns `not_found` for a missing object and `{error, not_found}` for an
+unknown store. Emits `[nova_storage, head, ...]` telemetry events.
+""".
 -spec head(store_name(), nova_storage_adapter:key()) ->
     {ok, nova_storage_adapter:object_meta()} | not_found | {error, term()}.
 head(StoreName, Key) ->
@@ -104,6 +138,12 @@ head(StoreName, Key) ->
         end)
     end).
 
+-doc """
+Delete the object under `Key`.
+
+Returns `{error, not_found}` for an unknown store. Emits
+`[nova_storage, delete, ...]` telemetry events.
+""".
 -spec delete(store_name(), nova_storage_adapter:key()) -> ok | {error, term()}.
 delete(StoreName, Key) ->
     with_store(StoreName, fun(Adapter, State, _StoreOpts) ->
@@ -112,6 +152,13 @@ delete(StoreName, Key) ->
         end)
     end).
 
+-doc """
+Copy the object under `Source` to `Dest` within the same store.
+
+Returns the metadata of the copy, or `{error, not_found}` for an unknown
+store. Emits `[nova_storage, copy, ...]` telemetry events with `Source` as
+the `key` metadata.
+""".
 -spec copy(store_name(), nova_storage_adapter:key(), nova_storage_adapter:key()) ->
     {ok, nova_storage_adapter:object_meta()} | {error, term()}.
 copy(StoreName, Source, Dest) ->
@@ -121,17 +168,30 @@ copy(StoreName, Source, Dest) ->
         end)
     end).
 
+-doc """
+Return whether an object exists under `Key`.
+
+Returns `{error, not_found}` for an unknown store. No telemetry is emitted.
+""".
 -spec exists(store_name(), nova_storage_adapter:key()) -> boolean() | {error, term()}.
 exists(StoreName, Key) ->
     with_store(StoreName, fun(Adapter, State, _StoreOpts) ->
         Adapter:exists(Key, State)
     end).
 
+-doc "Equivalent to `sign_url(StoreName, Key, Method, #{})`.".
 -spec sign_url(store_name(), nova_storage_adapter:key(), get | put) ->
     {ok, binary()} | {error, term()}.
 sign_url(StoreName, Key, Method) ->
     sign_url(StoreName, Key, Method, #{}).
 
+-doc """
+Return a pre-signed URL that grants `Method` access to `Key`.
+
+Support depends on the adapter: `nova_storage_local` returns
+`{error, not_supported}` and `nova_storage_s3` signs `get` only. Returns
+`{error, not_found}` for an unknown store. No telemetry is emitted.
+""".
 -spec sign_url(
     store_name(), nova_storage_adapter:key(), get | put, nova_storage_adapter:sign_opts()
 ) ->
@@ -141,11 +201,20 @@ sign_url(StoreName, Key, Method, Opts) ->
         Adapter:sign_url(Key, Method, Opts, State)
     end).
 
+-doc "Equivalent to `list(StoreName, Prefix, #{})`.".
 -spec list(store_name(), binary()) ->
     {ok, [nova_storage_adapter:object_meta()], binary() | done} | {error, term()}.
 list(StoreName, Prefix) ->
     list(StoreName, Prefix, #{}).
 
+-doc """
+List objects whose key starts with `Prefix`, one page at a time.
+
+Returns object metadata and a cursor. Pass the cursor back as `cursor` in
+`Opts` to fetch the next page; `done` means the listing is complete. `limit`
+caps the page size (both bundled adapters default to 1000). Returns
+`{error, not_found}` for an unknown store. No telemetry is emitted.
+""".
 -spec list(store_name(), binary(), nova_storage_adapter:list_opts()) ->
     {ok, [nova_storage_adapter:object_meta()], binary() | done} | {error, term()}.
 list(StoreName, Prefix, Opts) ->
